@@ -1,6 +1,6 @@
 {
   "name": "dsh-fish-murmur",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "description": "大肥鱼的碎碎念：回合运行期间用辅助模型为每个会话生成各自的状态栏短句（幽默混搭，一半贴项目一半脑洞），直接接管 DSH 运行状态行并保留原生鲸鱼尾巴，支持流动的炫彩渐变文字；输入框鲸鱼尾巴图标一键开关；带「大肥鱼碎碎念」设置页（开关 / 频率 / 条数 / 风格 / 配比 / 模型 / 推理强度 / 渐变样式 / 文字大小）与 Token 用量面板。",
   "license": "MIT",
   "author": "dsh-fish-murmur contributors",
@@ -29,6 +29,10 @@
   ],
   "engines": {
     "node": ">=20"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-auxiliary-model": "^0.4.0-rc.1",
+    "@deepseek-ai/dsh-llm": "^0.4.0-rc.1"
   },
   "dsh": {
     "bundle": {

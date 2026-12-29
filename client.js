@@ -1,5 +1,5 @@
 /**
- * dsh-fish-murmur — 浏览器半边（v0.5.1：独立接管状态栏 + 炫彩渐变文字 + 可调字号）
+ * dsh-fish-murmur — 浏览器半边（v0.5.3：独立接管状态栏 + 炫彩渐变文字 + 可调字号）
  *
  * 1) 轮询宿主半边提供的 `GET /plugins/dsh-fish-murmur/murmurs.json`，拿到「每个会话各自的
  *    碎碎念」表和当前活跃会话。当前会话正在运行、页面里出现宿主运行状态行
@@ -903,9 +903,9 @@ window.__ModuleLoader__.load({
 
       ticker = startTakeover();
       if (typeof ctx.effect === "function") ctx.effect(() => cleanup, "fish-murmur: poll + status-row takeover");
-      report("apply", { sid: currentSessionId() || "", ver: "0.5.1" });
+      report("apply", { sid: currentSessionId() || "", ver: "0.5.3" });
       loop();
-      log("client loaded v0.5.1; standalone status-row takeover, polling", ENDPOINT);
+      log("client loaded v0.5.3; standalone status-row takeover, polling", ENDPOINT);
     }
 
     exports.name = name;

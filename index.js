@@ -1,5 +1,5 @@
 /**
- * dsh-fish-murmur — 大肥鱼的碎碎念（v0.5.1：独立状态栏渲染 + 炫彩渐变 + 可调字号 + 幽默混搭 + 可设置 + token 用量统计）
+ * dsh-fish-murmur — 大肥鱼的碎碎念（v0.5.3：独立状态栏渲染 + 炫彩渐变 + 可调字号 + 幽默混搭 + 可设置 + token 用量统计）
  *
  * 每个会话各自维护自己的上下文与碎碎念：回合运行期间，定时调用 DSH 辅助模型
  * （AuxiliaryModel），把「该会话老大的最新消息 + 大肥鱼刚才的回复 + 最近调用的工具」
@@ -26,7 +26,7 @@ import { BlockAssembler, createUserMessage } from '@deepseek-ai/dsh-llm'
 export const name = 'dsh-fish-murmur'
 export const inject = ['llm']
 
-const VERSION = '0.5.1'
+const VERSION = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version
 const TASK_ID = 'fish-murmur'
 const LOG_PREFIX = '[fish-murmur]'
 const ROUTE_PATH = '/plugins/dsh-fish-murmur/murmurs.json'

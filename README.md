@@ -21,7 +21,7 @@
 dsh plugin --profile web add dsh-fish-murmur
 ```
 
-也可以使用带版本号的写法固定版本：`dsh plugin --profile web add dsh-fish-murmur@0.5.2`。普通使用者不需要注册 npm 账号；如果访问官方源较慢，可以临时指定镜像 `--registry=https://registry.npmmirror.com`。
+也可以使用带版本号的写法固定版本：`dsh plugin --profile web add dsh-fish-murmur@0.5.3`。普通使用者不需要注册 npm 账号；如果访问官方源较慢，可以临时指定镜像 `--registry=https://registry.npmmirror.com`。
 
 > profile 名称按实际使用情况替换（例如 `web`、`desktop`）；桌面版也可以在应用内插件入口安装包名 `dsh-fish-murmur`。装好后重载或重启 DSH，设置面板里会出现「大肥鱼碎碎念」。
 
@@ -138,7 +138,7 @@ dsh plugin --profile web add https://codeload.github.com/yolo-bot/dsh-fish-murmu
 
 ## 依赖与兼容性
 
-- DSH 桌面版，宿主运行时提供 `@deepseek-ai/dsh-auxiliary-model`、`@deepseek-ai/dsh-llm` 和 `webServer` 路由；浏览器半边只需要 `react` 与 `slots` 服务。
+- 需要 DSH `0.4.0-rc.1` 或同一 minor 系列的后续版本（已在桌面版 `0.4.0-rc.1` 实测）：宿主运行时提供 `@deepseek-ai/dsh-auxiliary-model`、`@deepseek-ai/dsh-llm` 和 `webServer` 路由，插件已在 `peerDependencies` 声明这两个宿主包。更早的 `0.3.x` 不带 `dsh-auxiliary-model`，无法加载。浏览器半边只需要 `react` 与 `slots` 服务。
 - 状态行接管依赖 DSH 运行状态行的 DOM 结构：`[data-chat-running]` 内含 `[class*="runningContent"]`、`[class*="runningText"]`、原生鲸鱼尾巴与读屏公告（0.2.0 起的结构，0.3.0-rc.4 源码核对一致）。如果将来 DSH 改了这个结构，插件找不到对应节点时不会报错，但碎碎念不会显示——需要跟着适配。
 - 辅助模型配置沿用 profile 里的 `auxiliary-model`；碎碎念自己的模型与推理强度在设置页里单独设置（默认跟随辅助模型，强度 `low`）。
 - 插件没有内置任何人的 API key，模型调用走使用方自己的 DSH 辅助模型配置。
