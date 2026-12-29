@@ -15,15 +15,29 @@
 
 插件是一个标准的 DSH bundle（`package.json` 的 `dsh.bundle.patch` + `dsh.client`，MIT 许可）。
 
-### 方式一：从 GitHub 源码安装（当前可用）
+### 方式一：从 npm 安装（推荐）
+
+```bash
+dsh plugin --profile web add dsh-fish-murmur
+```
+
+也可以使用带版本号的写法固定版本：`dsh plugin --profile web add dsh-fish-murmur@0.5.2`。普通使用者不需要注册 npm 账号；如果访问官方源较慢，可以临时指定镜像 `--registry=https://registry.npmmirror.com`。
+
+> profile 名称按实际使用情况替换（例如 `web`、`desktop`）；桌面版也可以在应用内插件入口安装包名 `dsh-fish-murmur`。装好后重载或重启 DSH，设置面板里会出现「大肥鱼碎碎念」。
+
+### 方式二：从 GitHub 源码安装（npm 不可用时的备选）
 
 ```bash
 dsh plugin --profile web add github:yolo-bot/dsh-fish-murmur
 ```
 
-> profile 名称按实际使用情况替换（例如 `web`、`desktop`）；桌面版也可以在应用内插件入口或按下面的本地 bundle 方式安装。装好后重载或重启 DSH，设置面板里会出现「大肥鱼碎碎念」。
+> 部分网络访问 GitHub 会超时；如果上面的命令卡在连接 GitHub，可以改用 codeload 压缩包地址（实测可用）：
 
-### 方式二：本地 bundle
+```bash
+dsh plugin --profile web add https://codeload.github.com/yolo-bot/dsh-fish-murmur/tar.gz/refs/heads/main
+```
+
+### 方式三：本地 bundle
 
 1. 把本仓库克隆或下载到 DSH profile 的 `local-bundles/dsh-fish-murmur`：
    - Windows：`C:\Users\<你>\.dsh\profiles\<profile>\local-bundles\dsh-fish-murmur`
@@ -44,10 +58,6 @@ dsh plugin --profile web add github:yolo-bot/dsh-fish-murmur
    ```
 
 3. 让 DSH 重载（或重启）。打开 DSH 设置面板 →「大肥鱼碎碎念」，就能开关和调样式。
-
-### 方式三：npm 包（后续）
-
-发布到 npm 后，可以直接用 DSH 的插件安装入口安装包名 `dsh-fish-murmur`，届时也可使用 `dsh plugin --profile web add dsh-fish-murmur`。目前尚未发布。
 
 ## 组成
 
@@ -98,7 +108,7 @@ dsh plugin --profile web add github:yolo-bot/dsh-fish-murmur
 - `fish-murmur-config.json`：设置页落盘的配置文件。
 - `fish-murmur-usage.json`：Token 用量统计（总计 + `byDay` 按天 + `bySession` 分对话）。
 
-**从 v0.4.x 升级**：旧版把上面四个文件放在 `$DSH_HOME/status-rotator/` 下。v0.5.0 启动时若发现新目录缺文件、旧目录有对应的 `fish-murmur-*` 文件，会自动复制过来（旧文件保留不删，不碰该目录里其它插件的配置和词库）。之后插件只读写 `$DSH_HOME/fish-murmur/`。想回退旧版时把 `fish-murmur-config.json` 等拷回原目录即可。
+**从 v0.4.x 升级**：旧版的数据目录与本版不同。v0.5.0 启动时若发现新目录缺文件、旧目录有对应的 `fish-murmur-*` 文件，会自动复制过来（旧文件保留不删，不碰旧目录里其它文件）。之后插件只读写 `$DSH_HOME/fish-murmur/`。想回退旧版时把 `fish-murmur-config.json` 等拷回原目录即可。
 
 ## HTTP 路由（宿主注册到 DSH webServer）
 
@@ -131,10 +141,8 @@ dsh plugin --profile web add github:yolo-bot/dsh-fish-murmur
 - DSH 桌面版，宿主运行时提供 `@deepseek-ai/dsh-auxiliary-model`、`@deepseek-ai/dsh-llm` 和 `webServer` 路由；浏览器半边只需要 `react` 与 `slots` 服务。
 - 状态行接管依赖 DSH 运行状态行的 DOM 结构：`[data-chat-running]` 内含 `[class*="runningContent"]`、`[class*="runningText"]`、原生鲸鱼尾巴与读屏公告（0.2.0 起的结构，0.3.0-rc.4 源码核对一致）。如果将来 DSH 改了这个结构，插件找不到对应节点时不会报错，但碎碎念不会显示——需要跟着适配。
 - 辅助模型配置沿用 profile 里的 `auxiliary-model`；碎碎念自己的模型与推理强度在设置页里单独设置（默认跟随辅助模型，强度 `low`）。
-- **与 `dsh-status-rotator` 共存（可选）**：本插件不依赖它，没装时完全独立工作。如果使用方的机器上同时启用了它，为避免同一条状态行出现两段文案，宿主半边会在碎碎念开启期间清空它的 `enabledPacks`、关闭时恢复为它随包默认的内置词库包；浏览器半边也会在已接管的那一行里隐藏它的文字。没装时这些步骤自动跳过，不报错。
 - 插件没有内置任何人的 API key，模型调用走使用方自己的 DSH 辅助模型配置。
 
-## 致谢与许可
+## 许可
 
-- MIT License，见 `LICENSE`。
-- 炫彩渐变文字的做法与两套默认配色参考了 [dsh-status-rotator](https://www.npmjs.com/package/dsh-status-rotator)（MIT，© 2026 01Virex）；内置例句与「碎碎念的味道」也参考了它的词库风格。本插件只沿用了纯 CSS 渐变思路、默认色板与部分例句风味，运行时不依赖它，也没有拷贝其运行代码。
+MIT License，见 `LICENSE`。本插件为独立实现，不依赖其它状态栏插件，也不包含第三方运行代码；部分视觉风格与例句风味参考了社区 DSH 状态栏插件的公开设计。
