@@ -1,6 +1,8 @@
 # dsh-fish-murmur — 大肥鱼的碎碎念
 
 > DSH（DeepSeek Harness）状态栏碎碎念插件：回合运行的时候，让大肥鱼在你干活的状态栏里小声嘀咕。
+>
+> 本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。
 
 状态栏里不再是固定文案，而是**大肥鱼现写的碎碎念**：每个对话各说各的，一边干活一边嘀咕——
 一半贴着当前项目/任务吐槽，一半天马行空「崩出来」。文字带一圈流动的炫彩渐变，跟着 DSH 的
@@ -13,7 +15,15 @@
 
 插件是一个标准的 DSH bundle（`package.json` 的 `dsh.bundle.patch` + `dsh.client`，MIT 许可）。
 
-### 方式一：本地 bundle
+### 方式一：从 GitHub 源码安装（当前可用）
+
+```bash
+dsh plugin --profile web add github:yolo-bot/dsh-fish-murmur
+```
+
+> profile 名称按实际使用情况替换（例如 `web`、`desktop`）；桌面版也可以在应用内插件入口或按下面的本地 bundle 方式安装。装好后重载或重启 DSH，设置面板里会出现「大肥鱼碎碎念」。
+
+### 方式二：本地 bundle
 
 1. 把本仓库克隆或下载到 DSH profile 的 `local-bundles/dsh-fish-murmur`：
    - Windows：`C:\Users\<你>\.dsh\profiles\<profile>\local-bundles\dsh-fish-murmur`
@@ -35,9 +45,9 @@
 
 3. 让 DSH 重载（或重启）。打开 DSH 设置面板 →「大肥鱼碎碎念」，就能开关和调样式。
 
-### 方式二：npm 包（后续）
+### 方式三：npm 包（后续）
 
-发布到 npm 后，可以直接用 DSH 的插件安装入口安装包名 `dsh-fish-murmur`。目前尚未发布。
+发布到 npm 后，可以直接用 DSH 的插件安装入口安装包名 `dsh-fish-murmur`，届时也可使用 `dsh plugin --profile web add dsh-fish-murmur`。目前尚未发布。
 
 ## 组成
 
