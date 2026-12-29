@@ -1,5 +1,5 @@
 /**
- * dsh-fish-murmur — 大肥鱼的碎碎念（v0.5.0：独立状态栏渲染 + 炫彩渐变 + 幽默混搭 + 可设置 + token 用量统计）
+ * dsh-fish-murmur — 大肥鱼的碎碎念（v0.5.1：独立状态栏渲染 + 炫彩渐变 + 可调字号 + 幽默混搭 + 可设置 + token 用量统计）
  *
  * 每个会话各自维护自己的上下文与碎碎念：回合运行期间，定时调用 DSH 辅助模型
  * （AuxiliaryModel），把「该会话老大的最新消息 + 大肥鱼刚才的回复 + 最近调用的工具」
@@ -10,7 +10,7 @@
  * 浏览器半边（client.js）读取当前会话 id，轮询本路由拿到该会话的短句后，直接接管宿主
  * 运行状态行（`[data-chat-running]`）：保留原生鲸鱼尾巴，把宿主文案换成大肥鱼现写的
  * 碎碎念并套上流动的炫彩渐变，直接在 DSH 运行状态行内渲染；
- * 同时在 DSH 设置面板里注册「大肥鱼碎碎念」设置页（开关 / 频率 / 风格 / 条数 / 配比 / 渐变样式）。
+ * 同时在 DSH 设置面板里注册「大肥鱼碎碎念」设置页（开关 / 频率 / 风格 / 条数 / 配比 / 渐变样式 / 文字大小）。
  *
  * 设置通过 `GET|PUT /plugins/dsh-fish-murmur/settings.json` 读写，落盘到
  * `$DSH_HOME/fish-murmur/fish-murmur-config.json`（旧版遗留数据会自动迁移），
@@ -26,7 +26,7 @@ import { BlockAssembler, createUserMessage } from '@deepseek-ai/dsh-llm'
 export const name = 'dsh-fish-murmur'
 export const inject = ['llm']
 
-const VERSION = '0.5.0'
+const VERSION = '0.5.1'
 const TASK_ID = 'fish-murmur'
 const LOG_PREFIX = '[fish-murmur]'
 const ROUTE_PATH = '/plugins/dsh-fish-murmur/murmurs.json'
@@ -107,9 +107,11 @@ const DEFAULTS = {
   gradient: true,
   /** 渐变流动一圈的秒数 */
   gradientSpeed: 4,
+  /** 状态栏文字大小（px）；0 = 跟随 DSH 正文文字大小（即和其他正文一样大） */
+  fontSize: 0,
 }
 
-const EDITABLE_KEYS = ['enabled', 'intervalMs', 'batchSize', 'style', 'projectRatio', 'stylePrompt', 'model', 'reasoningEffort', 'gradient', 'gradientSpeed']
+const EDITABLE_KEYS = ['enabled', 'intervalMs', 'batchSize', 'style', 'projectRatio', 'stylePrompt', 'model', 'reasoningEffort', 'gradient', 'gradientSpeed', 'fontSize']
 
 /** 非人类消息的 source.kind（合成注入、系统提醒、记忆、续跑等），不当作老大的话。 */
 const SYNTHETIC_KINDS = new Set([
@@ -136,6 +138,13 @@ function normalizeModelChoice(value) {
   return DEFAULTS.model
 }
 
+function normalizeFontSize(value, fallback) {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return fallback
+  if (n <= 0) return 0
+  return Math.min(24, Math.max(10, Math.round(n)))
+}
+
 function normalizeEffortChoice(value) {
   if (typeof value !== 'string') return DEFAULTS.reasoningEffort
   const v = value.trim()
@@ -160,6 +169,7 @@ function normalizeSettings(input, base) {
   next.reasoningEffort = normalizeEffortChoice(next.reasoningEffort)
   next.gradientSpeed = clampNumber(next.gradientSpeed, 1, 15, DEFAULTS.gradientSpeed)
   if (typeof next.gradient !== 'boolean') next.gradient = DEFAULTS.gradient
+  next.fontSize = normalizeFontSize(next.fontSize, DEFAULTS.fontSize)
   if (!input || typeof input !== 'object') return next
   if (typeof input.enabled === 'boolean') next.enabled = input.enabled
   if (input.intervalMs !== undefined) next.intervalMs = clampNumber(input.intervalMs, LIMITS.intervalMs[0], LIMITS.intervalMs[1], next.intervalMs)
@@ -171,6 +181,7 @@ function normalizeSettings(input, base) {
   if (input.reasoningEffort !== undefined) next.reasoningEffort = normalizeEffortChoice(input.reasoningEffort)
   if (typeof input.gradient === 'boolean') next.gradient = input.gradient
   if (input.gradientSpeed !== undefined) next.gradientSpeed = clampNumber(input.gradientSpeed, 1, 15, next.gradientSpeed)
+  if (input.fontSize !== undefined) next.fontSize = normalizeFontSize(input.fontSize, next.fontSize)
   return next
 }
 
@@ -920,6 +931,7 @@ export function apply(ctx, config = {}) {
     reasoningEffort: cfg.reasoningEffort,
     gradient: cfg.gradient,
     gradientSpeed: cfg.gradientSpeed,
+    fontSize: cfg.fontSize,
   })
 
   const persistSettings = async (next) => {
@@ -1146,7 +1158,7 @@ export function apply(ctx, config = {}) {
     void writeSnapshot()
   })
 
-  info(`loaded v${VERSION}; interval=${cfg.intervalMs}ms batch=${cfg.batchSize} style=${cfg.style} projectRatio=${cfg.projectRatio} enabled=${cfg.enabled} model=${JSON.stringify(cfg.model)} effort=${cfg.reasoningEffort || 'auto'} gradient=${cfg.gradient}@${cfg.gradientSpeed}s data=${dataDir()}${migrated.length ? ' migrated=' + migrated.join(',') : ''}`)
+  info(`loaded v${VERSION}; interval=${cfg.intervalMs}ms batch=${cfg.batchSize} style=${cfg.style} projectRatio=${cfg.projectRatio} enabled=${cfg.enabled} model=${JSON.stringify(cfg.model)} effort=${cfg.reasoningEffort || 'auto'} gradient=${cfg.gradient}@${cfg.gradientSpeed}s fontSize=${cfg.fontSize || 'auto'} data=${dataDir()}${migrated.length ? ' migrated=' + migrated.join(',') : ''}`)
   if (migrated.length) void writeLog(`migrated legacy data from ${legacyDataDir()}: ${migrated.join(', ')}`)
   void writeLog(`loaded v${VERSION} (standalone + gradient); interval=${cfg.intervalMs}ms batch=${cfg.batchSize} style=${cfg.style} projectRatio=${cfg.projectRatio} enabled=${cfg.enabled} model=${JSON.stringify(cfg.model)} reasoningEffort=${cfg.reasoningEffort || 'auto'} route=${ROUTE_PATH} settings=${SETTINGS_PATH} usage=${usageFilePath()} (calls=${usage.calls} in=${usage.inputTokens} out=${usage.outputTokens})`)
 }

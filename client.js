@@ -1,5 +1,5 @@
 /**
- * dsh-fish-murmur — 浏览器半边（v0.5.0：独立接管状态栏 + 炫彩渐变文字）
+ * dsh-fish-murmur — 浏览器半边（v0.5.1：独立接管状态栏 + 炫彩渐变文字 + 可调字号）
  *
  * 1) 轮询宿主半边提供的 `GET /plugins/dsh-fish-murmur/murmurs.json`，拿到「每个会话各自的
  *    碎碎念」表和当前活跃会话。当前会话正在运行、页面里出现宿主运行状态行
@@ -9,6 +9,7 @@
  *    还没生成出第一句时显示占位句，避免残留上一个对话的文案。
  *    炫彩渐变是可选项（默认开）：纯 CSS 的 linear-gradient + background-clip:text + 背景位移动画，
  *    配色跟随宿主深浅色主题（body[data-ds-dark-theme]）自动切换；关掉后文字沿用宿主原生深潜蓝。
+ *    字号默认跟随 DSH 正文文字大小（--dsh-content-font-size，通常 14px），也可在设置页手动指定 10–24px。
  *    宿主设置 enabled=false 时立即放手（撤掉自己的节点和类名），状态行回到 DSH 原生文案。
  *    可选兼容：若机器上同时启用了 dsh-status-rotator，插件开启期间宿主半边会清空它的词库包，
  *    这里再用 CSS 把它的状态行藏掉，避免一条行里出现两段文字；没装时完全独立工作。
@@ -275,7 +276,7 @@ window.__ModuleLoader__.load({
 
     function sameConfig(a, b) {
       if (!a || !b) return false;
-      const keys = ["enabled", "intervalMs", "batchSize", "style", "projectRatio", "stylePrompt", "reasoningEffort", "gradient", "gradientSpeed"];
+      const keys = ["enabled", "intervalMs", "batchSize", "style", "projectRatio", "stylePrompt", "reasoningEffort", "gradient", "gradientSpeed", "fontSize"];
       for (const key of keys) {
         if (a[key] !== b[key]) return false;
       }
@@ -393,6 +394,15 @@ window.__ModuleLoader__.load({
           h("label", { style: S.label }, h("span", null, "渐变流动速度"), h("span", { style: S.value }, "每圈 " + (Number(draft.gradientSpeed) || 4) + " 秒")),
           h("input", { type: "range", min: 1, max: 15, step: 1, disabled: !draft.gradient, value: Math.min(15, Math.max(1, Number(draft.gradientSpeed) || 4)), onChange: e => patch({ gradientSpeed: Number(e.target.value) }), style: S.range }),
           h("p", { style: S.hint }, draft.gradient ? "数字越小颜色流得越快，默认 4 秒一圈。" : "先勾选上面的炫彩渐变才会生效。")
+        ),
+        h("div", { style: S.row },
+          h("label", { style: S.label }, h("span", null, "文字大小"), h("span", { style: S.value }, draft.fontSize > 0 ? draft.fontSize + " px" : "跟随正文")),
+          h("label", { style: S.checkLabel },
+            h("input", { type: "checkbox", checked: !draft.fontSize, onChange: e => patch({ fontSize: e.target.checked ? 0 : 14 }) }),
+            h("span", null, "跟随正文文字大小（默认）")
+          ),
+          h("input", { type: "range", min: 10, max: 24, step: 1, disabled: !draft.fontSize, value: draft.fontSize > 0 ? draft.fontSize : 14, onChange: e => patch({ fontSize: Number(e.target.value) }), style: S.range }),
+          h("p", { style: S.hint }, draft.fontSize > 0 ? "手动指定状态栏文字大小，范围 10–24 px。" : "和其他正文文字一样大（跟随 DSH 正文文字大小设置，通常 14 px）；想单独调大或调小，取消勾选后拖动滑块。")
         ),
         h("div", { style: S.row },
           h("label", { style: S.label }, h("span", null, "生成频率"), h("span", { style: S.value }, "每 " + seconds + " 秒")),
@@ -586,7 +596,7 @@ window.__ModuleLoader__.load({
       let fetching = false;
       let failures = 0;
       let enabled = true;
-      let appearance = { gradient: true, gradientSpeed: 4 };
+      let appearance = { gradient: true, gradientSpeed: 4, fontSize: 0 };
       let settingsDisposer = null;
       let chipDisposer = null;
       let baseStyleEl = null;
@@ -669,6 +679,8 @@ window.__ModuleLoader__.load({
         try {
           row.classList.add(ROW_CLASS);
           state.textEl.classList.toggle(RAINBOW_CLASS, !!appearance.gradient);
+          if (appearance.fontSize > 0) state.textEl.style.fontSize = appearance.fontSize + "px";
+          else state.textEl.style.removeProperty("font-size");
         } catch { /* ignore */ }
       };
 
@@ -710,7 +722,11 @@ window.__ModuleLoader__.load({
           if (gradientStyleEl) gradientStyleEl.textContent = gradientCss(isDarkTheme() ? GRADIENT_NIGHT : GRADIENT_DAY, appearance.gradientSpeed);
         } catch { /* ignore */ }
         for (const state of rows.values()) {
-          try { state.textEl.classList.toggle(RAINBOW_CLASS, !!appearance.gradient) } catch { /* ignore */ }
+          try {
+            state.textEl.classList.toggle(RAINBOW_CLASS, !!appearance.gradient);
+            if (appearance.fontSize > 0) state.textEl.style.fontSize = appearance.fontSize + "px";
+            else state.textEl.style.removeProperty("font-size");
+          } catch { /* ignore */ }
         }
         reportState();
       };
@@ -729,11 +745,13 @@ window.__ModuleLoader__.load({
                   setToggleEnabled(enabled);
                 }
                 const speed = Number(data.config.gradientSpeed);
+                const size = Number(data.config.fontSize);
                 const nextAppearance = {
                   gradient: typeof data.config.gradient === "boolean" ? data.config.gradient : appearance.gradient,
                   gradientSpeed: Number.isFinite(speed) ? Math.min(15, Math.max(1, Math.round(speed))) : appearance.gradientSpeed,
+                  fontSize: Number.isFinite(size) ? (size <= 0 ? 0 : Math.min(24, Math.max(10, Math.round(size)))) : appearance.fontSize,
                 };
-                if (nextAppearance.gradient !== appearance.gradient || nextAppearance.gradientSpeed !== appearance.gradientSpeed) {
+                if (nextAppearance.gradient !== appearance.gradient || nextAppearance.gradientSpeed !== appearance.gradientSpeed || nextAppearance.fontSize !== appearance.fontSize) {
                   appearance = nextAppearance;
                   applyAppearance();
                 }
@@ -777,7 +795,7 @@ window.__ModuleLoader__.load({
               "." + ROW_CLASS + " > " + RUNNING_CONTENT_SELECTOR + " > " + RUNNING_TEXT_SELECTOR + "{display:none !important;}",
               // 与 dsh-status-rotator 共存时，别让它自己的那条线挤进同一行
               "." + ROW_CLASS + " " + ROTATOR_LINE_SELECTOR + "{display:none !important;}",
-              "." + TEXT_CLASS + "{display:inline-block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:inherit;font:inherit;letter-spacing:inherit;}",
+              "." + TEXT_CLASS + "{display:inline-block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:inherit;font-family:inherit;font-weight:inherit;font-style:inherit;font-size:var(--dsh-content-font-size,14px);line-height:1.2;letter-spacing:inherit;}",
             ].join("\n");
             document.head.appendChild(baseStyleEl);
             gradientStyleEl = document.createElement("style");
@@ -885,9 +903,9 @@ window.__ModuleLoader__.load({
 
       ticker = startTakeover();
       if (typeof ctx.effect === "function") ctx.effect(() => cleanup, "fish-murmur: poll + status-row takeover");
-      report("apply", { sid: currentSessionId() || "", ver: "0.5.0" });
+      report("apply", { sid: currentSessionId() || "", ver: "0.5.1" });
       loop();
-      log("client loaded v0.5.0; standalone status-row takeover, polling", ENDPOINT);
+      log("client loaded v0.5.1; standalone status-row takeover, polling", ENDPOINT);
     }
 
     exports.name = name;
