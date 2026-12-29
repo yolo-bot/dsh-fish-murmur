@@ -1,0 +1,15 @@
+- insert:
+    - id: fish-murmur
+      name: dsh-fish-murmur
+      config:
+        enabled: true
+        intervalMs: 18000
+        initialDelayMs: 1500
+        batchSize: 6
+        maxTokens: 900
+        timeoutMs: 30000
+        maxContextChars: 500
+        maxAssistantChars: 240
+        style: humorous
+        projectRatio: 50
+        stylePrompt: ""

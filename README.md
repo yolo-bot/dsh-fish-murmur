@@ -1,0 +1,128 @@
+# dsh-fish-murmur — 大肥鱼的碎碎念
+
+> DSH（DeepSeek Harness）状态栏碎碎念插件：回合运行的时候，让大肥鱼在你干活的状态栏里小声嘀咕。
+
+状态栏里不再是固定文案，而是**大肥鱼现写的碎碎念**：每个对话各说各的，一边干活一边嘀咕——
+一半贴着当前项目/任务吐槽，一半天马行空「崩出来」。文字带一圈流动的炫彩渐变，跟着 DSH 的
+深浅色主题自动换配色。风格、频率、条数、配比、渐变样式都能在 DSH 设置面板里调，保存立即生效。
+
+插件**自己接管 DSH 的运行状态行**：原生鲸鱼尾巴和读屏公告保留，宿主自己的「Deep diving…」文案
+被替换成大肥鱼的碎碎念。装好即可用，不需要额外安装其它状态栏插件。
+
+## 安装
+
+插件是一个标准的 DSH bundle（`package.json` 的 `dsh.bundle.patch` + `dsh.client`，MIT 许可）。
+
+### 方式一：本地 bundle
+
+1. 把本仓库克隆或下载到 DSH profile 的 `local-bundles/dsh-fish-murmur`：
+   - Windows：`C:\Users\<你>\.dsh\profiles\<profile>\local-bundles\dsh-fish-murmur`
+   - 其他系统：`$DSH_HOME/profiles/<profile>/local-bundles/dsh-fish-murmur`
+2. 在该 profile 的 `package.json` 里接线：
+
+   ```jsonc
+   {
+     "dependencies": {
+       "dsh-fish-murmur": "link:C:/Users/<你>/.dsh/profiles/<profile>/local-bundles/dsh-fish-murmur"
+     },
+     "dsh": {
+       "profile": {
+         "bundles": ["...其它 bundle...", "dsh-fish-murmur"]
+       }
+     }
+   }
+   ```
+
+3. 让 DSH 重载（或重启）。打开 DSH 设置面板 →「大肥鱼碎碎念」，就能开关和调样式。
+
+### 方式二：npm 包（后续）
+
+发布到 npm 后，可以直接用 DSH 的插件安装入口安装包名 `dsh-fish-murmur`。目前尚未发布。
+
+## 组成
+
+| 文件 | 作用 |
+|---|---|
+| `index.js` | 宿主半边：监听 `session/event` 按会话维护上下文；回合运行期间定时调用 DSH 辅助模型生成短句；提供 HTTP 路由给浏览器半边轮询；读写设置；统计 Token 用量。 |
+| `client.js` | 浏览器半边：轮询本插件宿主路由；直接接管当前会话的运行状态行并渲染碎碎念与渐变；在 DSH 设置面板注册「大肥鱼碎碎念」设置页；输入框小鱼图标一键开关。 |
+| `cordis.patch.yml` | 插入 `dsh-fish-murmur` 插件行（模型/推理强度由插件自己向 AuxiliaryModel 注册偏好，不需要独立槽位行）。 |
+
+## 工作方式
+
+- 宿主半边用 `session.id` 区分对话。每个对话有自己独立的上下文（最新的人类消息、大肥鱼刚才的回复、最近调用的工具）、自己的定时器和自己的碎碎念列表。
+- 只有在回合运行（`turn/start` → `turn/end`）期间才生成；回合结束后保留该会话最后一次的碎碎念。
+- 浏览器半边从 DOM（`[data-conversation-session]` / `localStorage["dsh.sessions.current"]`）读出当前正在看的会话 id，轮询 `murmurs.json`。当页面里出现宿主的运行状态行 `[data-chat-running]`，且当前会话有可显示的内容时：
+  - 给这一行加上 `dsh-fm-row`，保留宿主原生的鲸鱼尾巴图标（`runningIcon`）和读屏公告 `role="status"`；
+  - 用 CSS 隐藏宿主自己的 `runningText` 文案，在 `runningContent` 末尾挂上 `span.dsh-fm-text` 显示大肥鱼的碎碎念；
+  - 同一批里每 7 秒换下一句；新一批到达时从第一句重新开始；
+  - 当前对话还在等第一批生成时显示占位句「大肥鱼正在翻这个对话的本子…」，不会串到别的对话；
+  - 回合结束、宿主进入 holding 状态时自动放手，下一回合重新接管；宿主若重建了运行行节点，插件会在下一拍（≤ 0.5 秒）内重新挂上，轮换进度不丢。
+- **炫彩渐变**（默认开）：纯 CSS 实现——`linear-gradient` 七色循环 + `background-clip: text` + 背景位移动画，一圈 4 秒无缝循环；深色主题用亮色系、浅色主题用深色系（跟随 `body[data-ds-dark-theme]` 实时切换）。关掉后文字沿用宿主原生的深潜蓝，样式与原生状态文案一致。系统开启「减少动态效果」时动画自动停止，只保留渐变颜色。
+- **输入框鲸鱼尾巴开关**：对话输入框工具栏左侧（「记忆」开关旁边）有一个鲸鱼尾巴图标按钮，一点即切换碎碎念开/关（`PUT settings.json { enabled }`），开启是圆润胖鲸尾（蓝色渐变+白色高光，无水花），关闭是灰色+斜杠；与设置页开关实时同步。
+- 关闭「启用碎碎念」后：插件立即放手，状态行回到 DSH 原生文案（「Deep diving…」/「深度求索中」），不再调用模型。
+
+## 设置页（DSH 设置面板 →「大肥鱼碎碎念」）
+
+| 项 | 说明 | 默认 | 范围 |
+|---|---|---|---|
+| 启用碎碎念 | 关闭后状态行换回 DSH 原生文案，不再调用辅助模型（输入框鲸鱼尾巴图标也可切换） | 开 | — |
+| 生成频率 | 每个活跃对话每隔多久换一批新碎碎念 | 18 秒 | 3–300 秒 |
+| 每次生成条数 | 每批生成多少条短句，状态栏在这批里轮换 | 6 条 | 2–12 条 |
+| 风格 | 幽默混搭（推荐）/ 温柔耐心 / 正经简洁 / 抽象发疯 / 自定义 | 幽默混搭 | — |
+| 项目相关占比 | 多少比例的句子贴合当前项目；其余「崩出来」天马行空 | 50% | 0–100% |
+| 自定义风格描述 | 风格选「自定义」时生效，描述想要的语气/口吻/梗 | 空 | ≤ 600 字 |
+| 碎碎念文字用炫彩渐变 | 关闭后沿用宿主原生文字颜色（深潜蓝） | 开 | — |
+| 渐变流动速度 | 渐变颜色跑完一圈的秒数，越小越快 | 4 秒 | 1–15 秒 |
+
+设置保存到 `$DSH_HOME/fish-murmur/fish-murmur-config.json`，也可以直接编辑该文件（宿主会按修改时间热加载）。
+`gradient` / `gradientSpeed` 只影响显示，改了不会触发重新生成。
+
+## 数据目录
+
+所有数据都在 `$DSH_HOME/fish-murmur/`（Windows 下是 `C:\Users\<你>\.dsh\fish-murmur\`）：
+
+- `fish-murmur.log`：加载版本、路由注册、每次生成（会话 id、风格、配比、模型路由、耗时、原始输出）、客户端上报、配置变更。
+- `fish-murmur-state.json`：各会话最近一次碎碎念快照，插件重载后用来恢复，避免对话在重载窗口里退回占位文案。
+- `fish-murmur-config.json`：设置页落盘的配置文件。
+- `fish-murmur-usage.json`：Token 用量统计（总计 + `byDay` 按天 + `bySession` 分对话）。
+
+**从 v0.4.x 升级**：旧版把上面四个文件放在 `$DSH_HOME/status-rotator/` 下。v0.5.0 启动时若发现新目录缺文件、旧目录有对应的 `fish-murmur-*` 文件，会自动复制过来（旧文件保留不删，不碰该目录里其它插件的配置和词库）。之后插件只读写 `$DSH_HOME/fish-murmur/`。想回退旧版时把 `fish-murmur-config.json` 等拷回原目录即可。
+
+## HTTP 路由（宿主注册到 DSH webServer）
+
+| 路径 | 方法 | 说明 |
+|---|---|---|
+| `/plugins/dsh-fish-murmur/murmurs.json` | GET | 返回 `{ ok, version, now, config, active, sessions }`，`sessions[id] = { phrases, updatedAt, active }`。 |
+| `/plugins/dsh-fish-murmur/settings.json` | GET | 返回当前设置、可选风格、范围限制、可选模型与 Token 用量。 |
+| `/plugins/dsh-fish-murmur/settings.json` | PUT / POST | 提交设置 JSON（只接受可编辑字段），落盘并立即生效。 |
+| `/plugins/dsh-fish-murmur/report` | GET | 浏览器半边上报诊断事件，写入 `fish-murmur.log`。 |
+
+## Token 用量统计
+
+每次调用辅助模型后，宿主读取 `assembler.usage`（`inputTokens / outputTokens / reasoningTokens / cacheReadTokens / cacheWriteTokens / totalTokens`），累加到：
+
+- 总计（`since` 起）：`calls / failed / inputTokens / outputTokens / reasoningTokens / cacheReadTokens / cacheWriteTokens / totalTokens`
+- 按天 `byDay['YYYY-MM-DD']`（UTC 日期）：各计数 + `sessions` 当日分对话小计
+- 分对话 `bySession[sessionId]`：`label`（该会话最近一句人类消息的摘要）、`calls`、各 token 计数、`firstAt / lastAt`
+
+设置页顶部的用量面板以卡片 + 表格展示：总计卡片（调用次数 / 输入 / 输出 / 合计）、「按天」表格、「按对话」表格（当前对话带「当前」标记）。数字只含本插件调用辅助模型的消耗。
+
+## 模型与推理强度
+
+- **模型**：默认「跟随辅助模型配置」（即 profile 里 `auxiliary-model` 的模型）；也可以固定选一个 DSH 当前已注册的 provider + 模型（列表由宿主 `GET settings.json` 的 `models` 字段实时枚举，带各自的推理强度档位）。
+- **推理强度**：`自动（跟随模型最低档）` 或该模型支持的档位（如 `low / medium / high`）。只影响本插件的碎碎念调用，不影响主对话模型；保存后下一次生成立即生效，无需重启。
+
+实现上由插件在 `apply` 里调用 `ctx.auxiliaryModel.registerPreference('fish-murmur', () => ({ model: cfg.model, reasoningEffort: cfg.reasoningEffort || undefined }))` 动态提供偏好；配置落盘在 `fish-murmur-config.json` 的 `model` / `reasoningEffort` 字段。保存时会先用 `ctx.llm.resolveModelInfo` 校验所选推理强度是否被该模型支持，不支持会返回 400 并在设置页提示。
+
+## 依赖与兼容性
+
+- DSH 桌面版，宿主运行时提供 `@deepseek-ai/dsh-auxiliary-model`、`@deepseek-ai/dsh-llm` 和 `webServer` 路由；浏览器半边只需要 `react` 与 `slots` 服务。
+- 状态行接管依赖 DSH 运行状态行的 DOM 结构：`[data-chat-running]` 内含 `[class*="runningContent"]`、`[class*="runningText"]`、原生鲸鱼尾巴与读屏公告（0.2.0 起的结构，0.3.0-rc.4 源码核对一致）。如果将来 DSH 改了这个结构，插件找不到对应节点时不会报错，但碎碎念不会显示——需要跟着适配。
+- 辅助模型配置沿用 profile 里的 `auxiliary-model`；碎碎念自己的模型与推理强度在设置页里单独设置（默认跟随辅助模型，强度 `low`）。
+- **与 `dsh-status-rotator` 共存（可选）**：本插件不依赖它，没装时完全独立工作。如果使用方的机器上同时启用了它，为避免同一条状态行出现两段文案，宿主半边会在碎碎念开启期间清空它的 `enabledPacks`、关闭时恢复为它随包默认的内置词库包；浏览器半边也会在已接管的那一行里隐藏它的文字。没装时这些步骤自动跳过，不报错。
+- 插件没有内置任何人的 API key，模型调用走使用方自己的 DSH 辅助模型配置。
+
+## 致谢与许可
+
+- MIT License，见 `LICENSE`。
+- 炫彩渐变文字的做法与两套默认配色参考了 [dsh-status-rotator](https://www.npmjs.com/package/dsh-status-rotator)（MIT，© 2026 01Virex）；内置例句与「碎碎念的味道」也参考了它的词库风格。本插件只沿用了纯 CSS 渐变思路、默认色板与部分例句风味，运行时不依赖它，也没有拷贝其运行代码。
