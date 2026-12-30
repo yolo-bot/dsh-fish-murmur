@@ -8,8 +8,8 @@
         batchSize: 6
         maxTokens: 900
         timeoutMs: 30000
-        maxContextChars: 500
-        maxAssistantChars: 240
+        maxContextChars: 240
+        maxAssistantChars: 120
         style: humorous
         projectRatio: 50
         stylePrompt: ""

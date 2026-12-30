@@ -21,7 +21,7 @@
 dsh plugin --profile web add dsh-fish-murmur
 ```
 
-也可以使用带版本号的写法固定版本：`dsh plugin --profile web add dsh-fish-murmur@0.5.3`。普通使用者不需要注册 npm 账号；如果访问官方源较慢，可以临时指定镜像 `--registry=https://registry.npmmirror.com`。
+也可以使用带版本号的写法固定版本：`dsh plugin --profile web add dsh-fish-murmur@0.5.4`。普通使用者不需要注册 npm 账号；如果访问官方源较慢，可以临时指定镜像 `--registry=https://registry.npmmirror.com`。
 
 > profile 名称按实际使用情况替换（例如 `web`、`desktop`）；桌面版也可以在应用内插件入口安装包名 `dsh-fish-murmur`。装好后重载或重启 DSH，设置面板里会出现「大肥鱼碎碎念」。
 
@@ -128,6 +128,15 @@ dsh plugin --profile web add https://codeload.github.com/yolo-bot/dsh-fish-murmu
 - 分对话 `bySession[sessionId]`：`label`（该会话最近一句人类消息的摘要）、`calls`、各 token 计数、`firstAt / lastAt`
 
 设置页顶部的用量面板以卡片 + 表格展示：总计卡片（调用次数 / 输入 / 输出 / 合计）、「按天」表格、「按对话」表格（当前对话带「当前」标记）。数字只含本插件调用辅助模型的消耗。
+
+## 省 Token 设计（v0.5.4）
+
+碎碎念是每次生成都要重发系统提示词的调用，输入才是大头。v0.5.4 做了这几件事：
+
+- **精简系统提示词**：例句从 41 条减到 19 条，原来分条解释的写法、配比和格式要求合并成几行；风格、项目/脑洞配比、诚实约束、不重复历史都保留。默认参数、消息都写满时实测系统提示词从 2024 字降到 950 字（约省 53%）。
+- **收紧喂给模型的上下文**：最新用户消息默认只带前 240 字（原 500），大肥鱼上一条回复默认只带前 120 字（原 240），「说过了别重复」的历史从最近 12 条收到 8 条。同样写满时用户消息从 711 字降到 401 字（约省 44%），两条提示词合计约省一半。`maxContextChars` / `maxAssistantChars` 写在本插件的 `cordis.patch.yml` 配置里，可自行调整（范围分别是 100–4000、50–2000）。
+- **收紧输出**：提示词要求每条 4~18 字、宁短勿长；解析时仍接受 3~40 字的句子，不会因为偶尔写长就丢掉。推理关闭时 `maxTokens` 按条数自适应为 `64 + batchSize × 26`（默认 6 条 → 220，原固定 900），防止模型收不住尾；开着推理时不压低，避免截断思考过程。
+- 节省幅度取决于实际任务和模型；实测数据可看文件日志里的 `tokens=in:… out:… cacheRead:…`。
 
 ## 模型与推理强度
 

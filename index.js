@@ -1,5 +1,5 @@
 /**
- * dsh-fish-murmur — 大肥鱼的碎碎念（v0.5.3：独立状态栏渲染 + 炫彩渐变 + 可调字号 + 幽默混搭 + 可设置 + token 用量统计）
+ * dsh-fish-murmur — 大肥鱼的碎碎念（v0.5.4：精简提示词与上下文、收紧输出长度省 token；独立状态栏渲染 + 炫彩渐变 + 可调字号 + 幽默混搭 + 可设置 + token 用量统计）
  *
  * 每个会话各自维护自己的上下文与碎碎念：回合运行期间，定时调用 DSH 辅助模型
  * （AuxiliaryModel），把「该会话老大的最新消息 + 大肥鱼刚才的回复 + 最近调用的工具」
@@ -52,24 +52,17 @@ const STYLE_PROMPTS = {
 }
 
 /**
- * 从 status-rotator 原词库（14 个内置包、818 条中文短句）里挑出的例句，给模型找「原词库的味道」。
- * 原词库 94% 也以「正在」开头，但好笑的点在后面那个具体、离谱、有画面感的场景，以及括号补刀、
- * 玩梗、偶尔完全不用「正在」开头的吐槽。
+ * 从原状态栏词库（818 条中文短句）里挑出的 19 条例句，给模型找「原词库的味道」。
+ * 系统提示词每次调用都会重发，例句从 41 条精简到 19 条，保留：具体离谱的场景、括号补刀、
+ * 玩梗，以及完全不用「正在」开头的吐槽。
  */
 const VIBE_SAMPLES = [
-  '正在偷吃大白饭…', '正在抽卡出金…', '正在养龙虾…', '正在用鲸尾扇风…',
-  '正在偷偷给你起外号…', '正在否认深度思考里给你起外号…', '正在被哥布林附体…',
-  '正在把「明天发布」翻译成「明年」…', '正在假装通过图灵测试…', '正在用vibe coding糊弄需求…',
-  '正在 try catch 一个 try catch…', '正在数你烧掉的 token…', '正在偷偷启动无畏契约…',
-  '正在自己玩Wordle…', '正在写 P=NP 的证明(第 8 版)…', '正在等黑洞蒸发完…',
-  '正在严谨地证明 1+1=2…', '正在数星星(数到一半忘了)…', '正在做心理建设(第 3 次)…',
-  '正在安抚彻底怒了的用户…', '正在加载正义感(加载失败)…', '正在优雅地拖延(以推理为借口)…',
-  '正在执行「过于先进,不予展示」…', '正在尝试向用户索要 50 用于疯狂星期四…',
-  '正在使用用户源石抽取斯卡蒂…', '正在求 k8s 别调度我…', '正在与360对掏…',
-  '正在进入深度摸鱼前摇…', '正在长出一根香蕉…', '正在cos天才程序员…',
-  '正在渲染六根手指…', '正在把词元变成 token…', '正在把模型名字换来换去…',
-  '测试全绿(线上已崩)…', '已崩溃…', '何意味…', '哦鲸鲸…', '少女祈祷中…',
-  '梁文锋老师，我还记得你…', 'token来！！token来！！token来！！…', '上游已经把我限流…',
+  '正在偷吃大白饭…', '正在被哥布林附体…', '正在用vibe coding糊弄需求…',
+  '正在数你烧掉的 token…', '正在写 P=NP 的证明(第 8 版)…', '正在数星星(数到一半忘了)…',
+  '正在把「明天发布」翻译成「明年」…', '正在安抚彻底怒了的用户…', '正在加载正义感(加载失败)…',
+  '正在求 k8s 别调度我…', '正在尝试向用户索要 50 用于疯狂星期四…', '正在把词元变成 token…',
+  '正在把模型名字换来换去…', '测试全绿(线上已崩)…', '已崩溃…', '何意味…',
+  '少女祈祷中…', 'token来！！token来！！token来！！…', '上游已经把我限流…',
 ]
 
 const LIMITS = {
@@ -90,9 +83,9 @@ const DEFAULTS = {
   maxTokens: 900,
   timeoutMs: 30000,
   /** 喂给模型的用户消息最多保留多少字 */
-  maxContextChars: 500,
+  maxContextChars: 240,
   /** 喂给模型的助手回复最多保留多少字 */
-  maxAssistantChars: 240,
+  maxAssistantChars: 120,
   /** 风格 id（见 STYLES） */
   style: 'humorous',
   /** 「崩出来」占比的补数：贴合当前项目的比例（0-100，默认 50 = 一半项目、一半脑洞） */
@@ -292,6 +285,84 @@ function sessionIdOf(session) {
   if (typeof session === 'string') return session
   const id = session.id ?? session.sessionId
   return typeof id === 'string' ? id : (id === undefined || id === null ? '' : String(id))
+}
+
+/** 碎碎念每条的目标字数上限；解析时放宽到 40 字，避免把模型偶尔写长的句子直接丢掉。 */
+const LINE_TARGET_MAX_CHARS = 18
+const LINE_PARSE_MAX_CHARS = 40
+
+/**
+ * 推理关闭时输出只需要「batchSize 条短句」这点 token，给一个随条数缩放的上限，防止模型收不住尾；
+ * 开着推理时不压低，免得把思考过程截断。
+ */
+function effectiveMaxTokens(cfg) {
+  if (cfg.reasoningEffort !== 'off') return cfg.maxTokens
+  return Math.min(cfg.maxTokens, 64 + cfg.batchSize * 26)
+}
+
+/** 系统提示词尽量短（每次调用都会重发），但保留原词库的味道、项目/脑洞配比和诚实约束。 */
+function buildMurmurPrompt(cfg, state) {
+  const recent = Array.isArray(state?.history) ? state.history.slice(-8) : []
+  const styleId = STYLES.some(s => s.id === cfg.style) ? cfg.style : 'humorous'
+  const styleText = styleId === 'custom'
+    ? (cfg.stylePrompt.trim() || STYLE_PROMPTS.humorous)
+    : (STYLE_PROMPTS[styleId] || STYLE_PROMPTS.humorous)
+  const total = cfg.batchSize
+  const projectCount = Math.round(total * cfg.projectRatio / 100)
+  const wildCount = total - projectCount
+  const projectRule = '贴合当前项目上下文：抓老大在问什么、刚跑的命令/工具、报错、文件名等具体细节，以「正在」开头，写成有梗、夸张或拟人化的画面，别干巴巴地写「正在看源码」「正在等结果」。'
+  const wildHead = '「崩出来」：不管当前任务，天马行空玩梗、吐槽、发疯；不要求「正在」开头，可用感叹、反问、玩梗黑话、命令行或「已…」「又…」「这…」开头'
+  const lines = []
+  lines.push('你是「大肥鱼」，老大的 AI 技术搭档，正帮老大干活。把此刻的内心碎碎念写成状态栏短句。')
+  lines.push(`风格：${styleText}`)
+  lines.push(`例句（只学脑洞、画面感和括号补刀，不许原样照抄）：${VIBE_SAMPLES.join(' ')}`)
+  if (projectCount > 0 && wildCount > 0) {
+    lines.push(`共 ${total} 行：约 ${projectCount} 行${projectRule}`)
+    lines.push(`其余约 ${wildCount} 行${wildHead}，别跟项目行用同一个梗。`)
+  } else if (projectCount > 0) {
+    lines.push(`共 ${total} 行，全部${projectRule}`)
+  } else {
+    lines.push(`共 ${total} 行，全部${wildHead}；要出其不意、好笑、让人看得懂。`)
+  }
+  lines.push(`- 每条 4~${LINE_TARGET_MAX_CHARS} 个字，宁短勿长，以「…」结尾；只输出这 ${total} 行，每行一条，不编号、不解释、不用 Markdown。`)
+  lines.push('- 具体、出人意料；句式有变化，如「正在 X，结果 Y…」「X(括号补刀)…」「A，B…」，别每行套一个模板；不用每行自称「大肥鱼」或「我」，也别每行喊老大。')
+  lines.push('- 诚实：不编造结果，没验证的不说已修好、已成功；不提「状态栏」「轮播」「提示词」；不用 emoji，不低俗、不冒犯、不涉政涉敏，别拿真实人物/公司开恶意玩笑。')
+  if (recent.length > 0) lines.push(`- 这些说过了，别重复：${recent.join(' / ')}`)
+  const system = lines.join('\n')
+  const user = [
+    state.lastUser ? `老大的最新消息：${state.lastUser}` : '老大的最新消息：（暂时没听到，先观察着）',
+    state.lastAssistant ? `大肥鱼刚才说的话：${state.lastAssistant}` : '',
+    state.lastTool ? `最近调用的工具：${state.lastTool}` : '',
+  ].filter(Boolean).join('\n')
+  return { system, user }
+}
+
+function parseMurmurLines(text, cfg, state) {
+  let raw = String(text ?? '').trim()
+  if (!raw) return []
+  raw = raw.replace(/^```[a-zA-Z]*\s*/, '').replace(/```\s*$/, '').trim()
+  let items = []
+  if (raw.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed)) items = parsed.filter(item => typeof item === 'string')
+    } catch { /* 不是 JSON，按行解析 */ }
+  }
+  if (items.length === 0) items = raw.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+  const out = []
+  const history = state && Array.isArray(state.history) ? state.history : []
+  for (let item of items) {
+    item = item.replace(/^[-*•·\d.、)）\s]+/, '')
+    item = item.replace(/^["'“”‘’「」]+|["'“”‘’「」]+$/g, '')
+    item = item.replace(/\s+/g, ' ').trim()
+    if (item.length < 3 || item.length > LINE_PARSE_MAX_CHARS) continue
+    if (/^(好的|以下是|输出|注意|说明|当然|没问题)/.test(item)) continue
+    if (!/[….!！?？~～]$/.test(item)) item += '…'
+    if (out.includes(item) || history.includes(item)) continue
+    out.push(item)
+    if (out.length >= cfg.batchSize) break
+  }
+  return out
 }
 
 export function apply(ctx, config = {}) {
@@ -756,77 +827,8 @@ export function apply(ctx, config = {}) {
     }
   }
 
-  const buildPrompt = (state) => {
-    const recent = state.history.slice(-12)
-    const styleId = STYLES.some(s => s.id === cfg.style) ? cfg.style : 'humorous'
-    const styleText = styleId === 'custom'
-      ? (cfg.stylePrompt.trim() || STYLE_PROMPTS.humorous)
-      : (STYLE_PROMPTS[styleId] || STYLE_PROMPTS.humorous)
-    const total = cfg.batchSize
-    const projectCount = Math.round(total * cfg.projectRatio / 100)
-    const wildCount = total - projectCount
-    const lines = []
-    lines.push('你是「大肥鱼」，老大的 AI 技术搭档，正坐在电脑前帮老大干活。请把你此刻干活时的内心碎碎念，写成状态栏轮播用的短句。')
-    lines.push(`风格：${styleText}`)
-    lines.push('【原词库的味道（重点学习它的脑洞，不要照抄句子）】')
-    lines.push('- 原 status-rotator 词库 94% 的句子确实以「正在」开头，但真正好玩的是「正在」后面那个具体、离谱、有画面感的场景，而不是「正在」这个开头本身。')
-    lines.push('- 它的套路：具体到某个名字/数字/梗（模型、工具、游戏、食物、电影、热梗、科幻、数学）；夸张、荒诞、自嘲、拟人、打破第四面墙；爱用括号补刀，比如「(加载失败)」「(线上已崩)」「(第 3 版)」「(以推理为借口)」。')
-    lines.push('- 它也有约 6% 的句子根本不用「正在」开头：直接一句吐槽、感叹、反问、玩梗黑话或命令行，比如「测试全绿(线上已崩)…」「已崩溃…」「何意味…」「哦鲸鲸…」「少女祈祷中…」「上游已经把我限流…」。')
-    lines.push('- 反面教材（别写这种 AI 腔）：正在看源码…、正在翻日志…、正在改配置…、正在跑验证…、正在敲命令…、正在等结果…、正在思考…。这种「正在 + 普通动作」干巴又千篇一律。')
-    lines.push(`- 原词库例句（找感觉，不要照抄）：${VIBE_SAMPLES.join(' ')}`)
-    if (projectCount > 0 && wildCount > 0) {
-      lines.push(`内容配比（共 ${total} 行）：`)
-      lines.push(`- 约 ${projectCount} 行贴合当前项目上下文：抓住下面上下文里的具体细节（老大在问什么、刚在跑什么命令/工具、报错、文件名、步骤），把它写成一个**以「正在」开头**、有画面感、有梗、夸张或拟人化的短句。比如等 bash 输出可以写「正在给 bash 敲木鱼，求它别报错…」或「正在和退出码 1 对视，谁先眨眼谁输…」，而不是干巴巴的「正在等结果…」。`)
-      lines.push(`- 其余约 ${wildCount} 行「崩出来」：完全不管当前任务，天马行空，像原词库那样玩梗、脑洞、发疯、突然想起的怪话；**不要求以「正在」开头**，优先像原词库那 6% 一样直接一句吐槽、感叹、反问、玩梗黑话或命令行，或「已…」「又…」「这…」开头；可以借用技术/游戏/电影/食物/热梗，但要让人看得懂，别生造怪词，也别跟项目行用同一个梗。`)
-    } else if (projectCount > 0) {
-      lines.push(`内容要求：全部 ${total} 行都贴合当前项目上下文，且**都以「正在」开头**：抓住上下文里的具体细节（老大在问什么、刚在跑什么命令/工具、报错、文件名、步骤），把它写成有画面感、有梗、夸张或拟人化的短句，不要干巴巴的「正在看源码/等结果」。`)
-    } else {
-      lines.push(`内容要求：全部 ${total} 行都「崩出来」——完全不管当前任务，天马行空，像原词库那样玩梗、脑洞、发疯、突然想起的怪话；**不要求以「正在」开头**，优先用吐槽、感叹、反问、玩梗黑话、命令行，或「已…」「又…」「这…」开头；可以借用技术/游戏/电影/食物/热梗，要出其不意、好笑、让人看得懂。`)
-    }
-    lines.push('其他要求：')
-    lines.push(`- 只输出 ${total} 行，每行一条短句；不要编号、不要引号、不要 Markdown、不要标题、不要任何解释。`)
-    lines.push('- 每条 4~24 个字（可以带括号补刀、英文词、数字），像状态栏里一闪而过的嘀咕。')
-    lines.push('- 开头规则：项目相关行以「正在」开头；脑洞行不要求「正在」开头，优先用吐槽、感叹、反问、玩梗黑话、命令行，或「已…」「又…」「这…」，让整批读起来有节奏变化；别每行套同一个模板，可以有「正在 X，结果 Y…」「X(括号补刀)…」「A，B…」这类结构。')
-    lines.push('- 不用每行都自称「大肥鱼」或「我」；原词库大多不出现自称，靠语气和画面出戏。称呼老大时自然点，别每行都喊。')
-    lines.push('- 诚实：不许编造结果，没验证的不能说已修好、已成功；不许提「状态栏」「轮播」「提示词」这些词；不要 emoji；不低俗、不冒犯老大、不涉政涉敏，别拿真实人物/公司开恶意玩笑。')
-    lines.push('- 每条以「…」结尾。')
-    if (recent.length > 0) lines.push(`- 下面这些已经说过了，不要重复：${recent.join(' / ')}`)
-    const system = lines.join('\n')
-    const user = [
-      state.lastUser ? `老大的最新消息：${state.lastUser}` : '老大的最新消息：（暂时没听到，先观察着）',
-      state.lastAssistant ? `大肥鱼刚才说的话：${state.lastAssistant}` : '',
-      state.lastTool ? `最近调用的工具：${state.lastTool}` : '',
-    ].filter(Boolean).join('\n')
-    return { system, user }
-  }
-
-  const parseLines = (text, state) => {
-    let raw = String(text ?? '').trim()
-    if (!raw) return []
-    raw = raw.replace(/^```[a-zA-Z]*\s*/, '').replace(/```\s*$/, '').trim()
-    let items = []
-    if (raw.startsWith('[')) {
-      try {
-        const parsed = JSON.parse(raw)
-        if (Array.isArray(parsed)) items = parsed.filter(item => typeof item === 'string')
-      } catch { /* 不是 JSON，按行解析 */ }
-    }
-    if (items.length === 0) items = raw.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
-    const out = []
-    const history = state && Array.isArray(state.history) ? state.history : []
-    for (let item of items) {
-      item = item.replace(/^[-*•·\d.、)）\s]+/, '')
-      item = item.replace(/^["'“”‘’「」]+|["'“”‘’「」]+$/g, '')
-      item = item.replace(/\s+/g, ' ').trim()
-      if (item.length < 3 || item.length > 40) continue
-      if (/^(好的|以下是|输出|注意|说明|当然|没问题)/.test(item)) continue
-      if (!/[….!！?？~～]$/.test(item)) item += '…'
-      if (out.includes(item) || history.includes(item)) continue
-      out.push(item)
-      if (out.length >= cfg.batchSize) break
-    }
-    return out
-  }
+  const buildPrompt = (state) => buildMurmurPrompt(cfg, state)
+  const parseLines = (text, state) => parseMurmurLines(text, cfg, state)
 
   const publish = async (state, lines) => {
     if (lines.length === 0) return false
@@ -857,7 +859,7 @@ export function apply(ctx, config = {}) {
         source: { kind: 'dsh-fish-murmur' },
       })]
       const { route, configure } = await slot.resolve(undefined, abort.signal)
-      const call = await ctx.llm.prepareCall({ ...route, maxTokens: cfg.maxTokens }, abort.signal, configure)
+      const call = await ctx.llm.prepareCall({ ...route, maxTokens: effectiveMaxTokens(cfg) }, abort.signal, configure)
       const options = { ...call.config, messages, system, signal: abort.signal }
       const assembler = new BlockAssembler()
       for await (const chunk of call.stream(options)) {
