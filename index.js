@@ -1,5 +1,5 @@
 /**
- * dsh-fish-murmur — 大肥鱼的碎碎念（v0.5.4：精简提示词与上下文、收紧输出长度省 token；独立状态栏渲染 + 炫彩渐变 + 可调字号 + 幽默混搭 + 可设置 + token 用量统计）
+ * dsh-fish-murmur — 大肥鱼的碎碎念（v0.5.5：仅当前可见会话生成、后台会话暂停刷新省 token；独立状态栏渲染 + 炫彩渐变 + 可调字号 + 幽默混搭 + 可设置 + token 用量统计）
  *
  * 每个会话各自维护自己的上下文与碎碎念：回合运行期间，定时调用 DSH 辅助模型
  * （AuxiliaryModel），把「该会话老大的最新消息 + 大肥鱼刚才的回复 + 最近调用的工具」
@@ -74,6 +74,8 @@ const LIMITS = {
 
 const DEFAULTS = {
   enabled: true,
+  /** 只给界面上当前可见的会话生成；后台活跃会话暂停刷新（上下文照常记录），切回时立刻补一批 */
+  visibleOnly: true,
   /** 两次生成之间的间隔（每个活跃会话各自计时） */
   intervalMs: 18000,
   /** 回合开始后第一次生成的延迟（等上下文稍微稳定） */
@@ -104,7 +106,7 @@ const DEFAULTS = {
   fontSize: 0,
 }
 
-const EDITABLE_KEYS = ['enabled', 'intervalMs', 'batchSize', 'style', 'projectRatio', 'stylePrompt', 'model', 'reasoningEffort', 'gradient', 'gradientSpeed', 'fontSize']
+const EDITABLE_KEYS = ['enabled', 'visibleOnly', 'intervalMs', 'batchSize', 'style', 'projectRatio', 'stylePrompt', 'model', 'reasoningEffort', 'gradient', 'gradientSpeed', 'fontSize']
 
 /** 非人类消息的 source.kind（合成注入、系统提醒、记忆、续跑等），不当作老大的话。 */
 const SYNTHETIC_KINDS = new Set([
@@ -156,6 +158,7 @@ function normalizeSettings(input, base) {
   next.maxContextChars = clampNumber(next.maxContextChars, 100, 4000, DEFAULTS.maxContextChars)
   next.maxAssistantChars = clampNumber(next.maxAssistantChars, 50, 2000, DEFAULTS.maxAssistantChars)
   if (typeof next.enabled !== 'boolean') next.enabled = DEFAULTS.enabled
+  if (typeof next.visibleOnly !== 'boolean') next.visibleOnly = DEFAULTS.visibleOnly
   if (typeof next.style !== 'string' || !STYLES.some(s => s.id === next.style)) next.style = DEFAULTS.style
   next.stylePrompt = typeof next.stylePrompt === 'string' ? next.stylePrompt.slice(0, LIMITS.stylePrompt) : ''
   next.model = normalizeModelChoice(next.model)
@@ -165,6 +168,7 @@ function normalizeSettings(input, base) {
   next.fontSize = normalizeFontSize(next.fontSize, DEFAULTS.fontSize)
   if (!input || typeof input !== 'object') return next
   if (typeof input.enabled === 'boolean') next.enabled = input.enabled
+  if (typeof input.visibleOnly === 'boolean') next.visibleOnly = input.visibleOnly
   if (input.intervalMs !== undefined) next.intervalMs = clampNumber(input.intervalMs, LIMITS.intervalMs[0], LIMITS.intervalMs[1], next.intervalMs)
   if (input.batchSize !== undefined) next.batchSize = clampNumber(input.batchSize, LIMITS.batchSize[0], LIMITS.batchSize[1], next.batchSize)
   if (input.projectRatio !== undefined) next.projectRatio = clampNumber(input.projectRatio, 0, 100, next.projectRatio)
@@ -629,6 +633,17 @@ export function apply(ctx, config = {}) {
   const murmurs = new Map()
   let disposed = false
   let snapshotChain = Promise.resolve()
+  /**
+   * 浏览器端可见性上报：每个窗口（clientId）最近一次告诉我们「此刻界面上真正显示的是哪个会话」。
+   * clientId -> { sid, visible, at }
+   */
+  const visibilityReports = new Map()
+  let sawVisibilityReport = false
+  /** 心跳超过这么久没来就当这个窗口不在了（页面轮询间隔 1.5s，留足余量） */
+  const VISIBILITY_FRESH_MS = 8000
+  const MAX_CLIENTS_TRACKED = 32
+  const CLIENT_ID_PATTERN = /^[A-Za-z0-9._:-]{1,64}$/
+  const SESSION_ID_PATTERN = /^[A-Za-z0-9._:-]{1,160}$/
 
   // 自己注册 fish-murmur 任务的模型偏好：设置页改模型 / 推理强度后下一次调用立即生效。
   // （不再依赖 bundle 补丁里静态的 auxiliary-model-fish-murmur 行；热重载时若旧行还没被卸载，会短暂重试。）
@@ -695,6 +710,7 @@ export function apply(ctx, config = {}) {
         timer: null,
         busy: false,
         restartSoon: false,
+        pausedByVisibility: false,
         abort: null,
       }
       active.set(id, state)
@@ -753,8 +769,68 @@ export function apply(ctx, config = {}) {
     } catch { /* 首次运行没有快照 */ }
   }
 
+  const freshVisibleSids = (now = Date.now()) => {
+    const visible = new Set()
+    for (const [cid, item] of visibilityReports) {
+      if (now - item.at > VISIBILITY_FRESH_MS) { visibilityReports.delete(cid); continue }
+      if (item.visible && item.sid) visible.add(item.sid)
+    }
+    return visible
+  }
+
+  /**
+   * 能否给这个会话生成：关闭「仅可见会话生成」、或从未收到过任何可见性上报（旧版客户端）时不限制；
+   * 否则必须此刻有某个窗口正在显示它。
+   */
+  const canGenerate = (id) => {
+    if (!cfg.enabled) return false
+    if (!cfg.visibleOnly || !sawVisibilityReport) return true
+    return freshVisibleSids().has(id)
+  }
+
+  const reconcileVisibility = (now = Date.now()) => {
+    if (disposed || !cfg.enabled) return
+    const visibleSids = freshVisibleSids(now)
+    for (const state of active.values()) {
+      const allowed = !cfg.visibleOnly || !sawVisibilityReport || visibleSids.has(state.id)
+      if (allowed) {
+        if (!state.timer && !state.busy) scheduleState(state, cfg.initialDelayMs)
+      } else {
+        if (state.timer) { clearTimeout(state.timer); state.timer = null }
+        if (state.abort) {
+          // 在途请求被打断：若很快又切回来，收尾后按 initialDelayMs 立刻补一批，而不是等满一个 intervalMs
+          state.pausedByVisibility = true
+          try { state.abort.abort(new Error('fish-murmur not visible')) } catch { /* ignore */ }
+        }
+      }
+    }
+  }
+
+  /** 记下某个窗口的可见性心跳，并在可见集合变化时重新调度 / 中止各会话 */
+  const noteVisibility = (cid, sid, visible) => {
+    const now = Date.now()
+    const prev = visibilityReports.get(cid)
+    const cleanSid = visible && SESSION_ID_PATTERN.test(sid) ? sid : ''
+    const next = { sid: cleanSid, visible: cleanSid.length > 0, at: now }
+    if (prev) visibilityReports.delete(cid)
+    visibilityReports.set(cid, next)
+    while (visibilityReports.size > MAX_CLIENTS_TRACKED) {
+      const oldest = visibilityReports.keys().next().value
+      visibilityReports.delete(oldest)
+    }
+    const first = !sawVisibilityReport
+    sawVisibilityReport = true
+    const prevKey = prev ? `${prev.visible ? 1 : 0}:${prev.sid}` : ''
+    const nextKey = `${next.visible ? 1 : 0}:${next.sid}`
+    if (first || prevKey !== nextKey) {
+      const generating = [...freshVisibleSids(now)].join(',') || '-'
+      void writeLog(`visibility ${first ? 'first ' : ''}window=${cid} state=${next.visible ? 'visible' : 'hidden'} sid=${next.sid || '-'} generating=${generating} active=${active.size} visibleOnly=${cfg.visibleOnly}`)
+    }
+    reconcileVisibility(now)
+  }
+
   const scheduleState = (state, ms) => {
-    if (disposed || !cfg.enabled || !active.has(state.id) || state.timer) return
+    if (disposed || !cfg.enabled || !active.has(state.id) || state.timer || !canGenerate(state.id)) return
     state.timer = setTimeout(() => { state.timer = null; void tick(state) }, ms)
     if (typeof state.timer.unref === 'function') state.timer.unref()
   }
@@ -884,7 +960,7 @@ export function apply(ctx, config = {}) {
       return parseLines(text, state)
     } catch (error) {
       const message = String(error?.message || error)
-      const normalAbort = !timedOut && (message.includes('session ended') || message.includes('fish-murmur disabled') || message.includes('fish-murmur settings changed'))
+      const normalAbort = !timedOut && (message.includes('session ended') || message.includes('fish-murmur disabled') || message.includes('fish-murmur settings changed') || message.includes('fish-murmur not visible'))
       if (!normalAbort) {
         usage.failed += 1
         void persistUsage()
@@ -903,6 +979,8 @@ export function apply(ctx, config = {}) {
     if (disposed || !active.has(state.id)) return
     maybeReloadSettings()
     if (!cfg.enabled) return
+    // 后台会话（不可见）不调用模型；重新可见时由 reconcileVisibility 立刻排期
+    if (!canGenerate(state.id)) return
     if (state.busy) { scheduleState(state, cfg.intervalMs); return }
     state.busy = true
     const startedAt = Date.now()
@@ -916,14 +994,16 @@ export function apply(ctx, config = {}) {
     } finally {
       state.busy = false
       state.abort = null
-      const restartSoon = state.restartSoon === true
+      const restartSoon = state.restartSoon === true || state.pausedByVisibility === true
       state.restartSoon = false
+      state.pausedByVisibility = false
       if (!disposed && cfg.enabled && active.has(state.id)) scheduleState(state, restartSoon ? cfg.initialDelayMs : cfg.intervalMs)
     }
   }
 
   const publicConfig = () => ({
     enabled: cfg.enabled,
+    visibleOnly: cfg.visibleOnly,
     intervalMs: cfg.intervalMs,
     batchSize: cfg.batchSize,
     style: cfg.style,
@@ -979,7 +1059,7 @@ export function apply(ctx, config = {}) {
   const applyConfig = (next, reason) => {
     const prev = cfg
     cfg = next
-    const changed = next.enabled !== prev.enabled || next.intervalMs !== prev.intervalMs || next.batchSize !== prev.batchSize || next.style !== prev.style || next.projectRatio !== prev.projectRatio || next.stylePrompt !== prev.stylePrompt || JSON.stringify(next.model) !== JSON.stringify(prev.model) || next.reasoningEffort !== prev.reasoningEffort
+    const changed = next.enabled !== prev.enabled || next.visibleOnly !== prev.visibleOnly || next.intervalMs !== prev.intervalMs || next.batchSize !== prev.batchSize || next.style !== prev.style || next.projectRatio !== prev.projectRatio || next.stylePrompt !== prev.stylePrompt || JSON.stringify(next.model) !== JSON.stringify(prev.model) || next.reasoningEffort !== prev.reasoningEffort
     if (changed) {
       for (const state of active.values()) {
         if (state.timer) { clearTimeout(state.timer); state.timer = null }
@@ -996,7 +1076,7 @@ export function apply(ctx, config = {}) {
         }
       }
     }
-    void writeLog(`config applied (${reason})${changed ? ' [immediate refresh]' : ''}: enabled=${next.enabled} intervalMs=${next.intervalMs} batch=${next.batchSize} style=${next.style} projectRatio=${next.projectRatio} model=${JSON.stringify(next.model)} reasoningEffort=${next.reasoningEffort || 'auto'}`)
+    void writeLog(`config applied (${reason})${changed ? ' [immediate refresh]' : ''}: enabled=${next.enabled} visibleOnly=${next.visibleOnly} intervalMs=${next.intervalMs} batch=${next.batchSize} style=${next.style} projectRatio=${next.projectRatio} model=${JSON.stringify(next.model)} reasoningEffort=${next.reasoningEffort || 'auto'}`)
     void syncRotatorPacks(next.enabled)
   }
 
@@ -1040,6 +1120,12 @@ export function apply(ctx, config = {}) {
         return
       }
       maybeReloadSettings()
+      // 浏览器轮询自带可见性心跳：cid=窗口标识，sid=界面真正显示的会话，vis=1 表示页面可见
+      const url = new URL(rawUrl, 'http://localhost')
+      const cid = String(url.searchParams.get('cid') || '')
+      if (CLIENT_ID_PATTERN.test(cid)) {
+        noteVisibility(cid, String(url.searchParams.get('sid') || ''), url.searchParams.get('vis') === '1')
+      }
       const sessions = {}
       for (const [id, entry] of murmurs) {
         sessions[id] = { phrases: entry.phrases, updatedAt: entry.updatedAt, active: active.has(id) }
@@ -1157,10 +1243,11 @@ export function apply(ctx, config = {}) {
     disposed = true
     for (const state of active.values()) stopState(state)
     active.clear()
+    visibilityReports.clear()
     void writeSnapshot()
   })
 
-  info(`loaded v${VERSION}; interval=${cfg.intervalMs}ms batch=${cfg.batchSize} style=${cfg.style} projectRatio=${cfg.projectRatio} enabled=${cfg.enabled} model=${JSON.stringify(cfg.model)} effort=${cfg.reasoningEffort || 'auto'} gradient=${cfg.gradient}@${cfg.gradientSpeed}s fontSize=${cfg.fontSize || 'auto'} data=${dataDir()}${migrated.length ? ' migrated=' + migrated.join(',') : ''}`)
+  info(`loaded v${VERSION}; interval=${cfg.intervalMs}ms batch=${cfg.batchSize} style=${cfg.style} projectRatio=${cfg.projectRatio} enabled=${cfg.enabled} visibleOnly=${cfg.visibleOnly} model=${JSON.stringify(cfg.model)} effort=${cfg.reasoningEffort || 'auto'} gradient=${cfg.gradient}@${cfg.gradientSpeed}s fontSize=${cfg.fontSize || 'auto'} data=${dataDir()}${migrated.length ? ' migrated=' + migrated.join(',') : ''}`)
   if (migrated.length) void writeLog(`migrated legacy data from ${legacyDataDir()}: ${migrated.join(', ')}`)
-  void writeLog(`loaded v${VERSION} (standalone + gradient); interval=${cfg.intervalMs}ms batch=${cfg.batchSize} style=${cfg.style} projectRatio=${cfg.projectRatio} enabled=${cfg.enabled} model=${JSON.stringify(cfg.model)} reasoningEffort=${cfg.reasoningEffort || 'auto'} route=${ROUTE_PATH} settings=${SETTINGS_PATH} usage=${usageFilePath()} (calls=${usage.calls} in=${usage.inputTokens} out=${usage.outputTokens})`)
+  void writeLog(`loaded v${VERSION} (standalone + gradient); interval=${cfg.intervalMs}ms batch=${cfg.batchSize} style=${cfg.style} projectRatio=${cfg.projectRatio} enabled=${cfg.enabled} visibleOnly=${cfg.visibleOnly} model=${JSON.stringify(cfg.model)} reasoningEffort=${cfg.reasoningEffort || 'auto'} route=${ROUTE_PATH} settings=${SETTINGS_PATH} usage=${usageFilePath()} (calls=${usage.calls} in=${usage.inputTokens} out=${usage.outputTokens})`)
 }

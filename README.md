@@ -7,6 +7,7 @@
 状态栏里不再是固定文案，而是**大肥鱼现写的碎碎念**：每个对话各说各的，一边干活一边嘀咕——
 一半贴着当前项目/任务吐槽，一半天马行空「崩出来」。文字带一圈流动的炫彩渐变，跟着 DSH 的
 深浅色主题自动换配色。风格、频率、条数、配比、渐变样式、文字大小都能在 DSH 设置面板里调，保存立即生效。
+默认只给界面上当前可见的那个会话生成碎碎念，后台会话暂停调用模型，省下不必要的 Token（可在设置页关闭，见「可见性门控」）。
 
 插件**自己接管 DSH 的运行状态行**：原生鲸鱼尾巴和读屏公告保留，宿主自己的「Deep diving…」文案
 被替换成大肥鱼的碎碎念。装好即可用，不需要额外安装其它状态栏插件。
@@ -21,7 +22,7 @@
 dsh plugin --profile web add dsh-fish-murmur
 ```
 
-也可以使用带版本号的写法固定版本：`dsh plugin --profile web add dsh-fish-murmur@0.5.4`。普通使用者不需要注册 npm 账号；如果访问官方源较慢，可以临时指定镜像 `--registry=https://registry.npmmirror.com`。
+也可以使用带版本号的写法固定版本：`dsh plugin --profile web add dsh-fish-murmur@0.5.5`。普通使用者不需要注册 npm 账号；如果访问官方源较慢，可以临时指定镜像 `--registry=https://registry.npmmirror.com`。
 
 > profile 名称按实际使用情况替换（例如 `web`、`desktop`）；桌面版也可以在应用内插件入口安装包名 `dsh-fish-murmur`。装好后重载或重启 DSH，设置面板里会出现「大肥鱼碎碎念」。
 
@@ -71,7 +72,7 @@ dsh plugin --profile web add https://codeload.github.com/yolo-bot/dsh-fish-murmu
 
 - 宿主半边用 `session.id` 区分对话。每个对话有自己独立的上下文（最新的人类消息、大肥鱼刚才的回复、最近调用的工具）、自己的定时器和自己的碎碎念列表。
 - 只有在回合运行（`turn/start` → `turn/end`）期间才生成；回合结束后保留该会话最后一次的碎碎念。
-- 浏览器半边从 DOM（`[data-conversation-session]` / `localStorage["dsh.sessions.current"]`）读出当前正在看的会话 id，轮询 `murmurs.json`。当页面里出现宿主的运行状态行 `[data-chat-running]`，且当前会话有可显示的内容时：
+- 浏览器半边从 DOM（`[data-conversation-session]`）读出当前界面实际可见的会话 id，轮询 `murmurs.json` 时顺带把可见性心跳（`cid` / `sid` / `vis`）报给宿主；宿主据此决定只给哪些会话生成。当页面里出现宿主的运行状态行 `[data-chat-running]`，且当前会话有可显示的内容时：
   - 给这一行加上 `dsh-fm-row`，保留宿主原生的鲸鱼尾巴图标（`runningIcon`）和读屏公告 `role="status"`；
   - 用 CSS 隐藏宿主自己的 `runningText` 文案，在 `runningContent` 末尾挂上 `span.dsh-fm-text` 显示大肥鱼的碎碎念；
   - 同一批里每 7 秒换下一句；新一批到达时从第一句重新开始；
@@ -81,12 +82,14 @@ dsh plugin --profile web add https://codeload.github.com/yolo-bot/dsh-fish-murmu
 - **文字大小**：默认跟随 DSH 正文文字大小（`--dsh-content-font-size`，通常 14px），和其他正文文字一样大；也可在设置页取消「跟随正文」后手动指定 10–24px。改动立即作用到正在显示的状态行。
 - **输入框鲸鱼尾巴开关**：对话输入框工具栏左侧（「记忆」开关旁边）有一个鲸鱼尾巴图标按钮，一点即切换碎碎念开/关（`PUT settings.json { enabled }`），开启是圆润胖鲸尾（蓝色渐变+白色高光，无水花），关闭是灰色+斜杠；与设置页开关实时同步。
 - 关闭「启用碎碎念」后：插件立即放手，状态行回到 DSH 原生文案（「Deep diving…」/「深度求索中」），不再调用模型。
+- **可见性门控**（v0.5.5，默认开）：只有当前可见的会话会定时调用模型；后台还在跑的会话照常记录上下文（用户消息、工具调用、大肥鱼回复），只是暂停生成，切回前台后立刻补一批并恢复轮询。详见下文「可见性门控」。
 
 ## 设置页（DSH 设置面板 →「大肥鱼碎碎念」）
 
 | 项 | 说明 | 默认 | 范围 |
 |---|---|---|---|
 | 启用碎碎念 | 关闭后状态行换回 DSH 原生文案，不再调用辅助模型（输入框鲸鱼尾巴图标也可切换） | 开 | — |
+| 仅当前可见会话生成（省 token） | 只给界面上当前可见的会话调用模型；后台会话暂停生成但上下文照常记录，切回立刻补一批；页面隐藏、窗口最小化或停在设置页也会暂停。关闭则所有活跃会话照旧各自生成（v0.5.5） | 开 | — |
 | 生成频率 | 每个活跃对话每隔多久换一批新碎碎念 | 18 秒 | 3–300 秒 |
 | 每次生成条数 | 每批生成多少条短句，状态栏在这批里轮换 | 6 条 | 2–12 条 |
 | 风格 | 幽默混搭（推荐）/ 温柔耐心 / 正经简洁 / 抽象发疯 / 自定义 | 幽默混搭 | — |
@@ -97,13 +100,13 @@ dsh plugin --profile web add https://codeload.github.com/yolo-bot/dsh-fish-murmu
 | 文字大小 | 默认跟随 DSH 正文文字大小；取消「跟随正文文字大小」后可手动指定字号 | 跟随正文（通常 14px） | 10–24px |
 
 设置保存到 `$DSH_HOME/fish-murmur/fish-murmur-config.json`，也可以直接编辑该文件（宿主会按修改时间热加载）。
-`gradient` / `gradientSpeed` / `fontSize`（`0` 表示跟随正文）只影响显示，改了不会触发重新生成。
+`gradient` / `gradientSpeed` / `fontSize`（`0` 表示跟随正文）只影响显示，改了不会触发重新生成。`visibleOnly` 只影响哪些会话被调度生成，切换立即生效并落盘；旧配置里没有这一项时按默认值 `true` 处理。
 
 ## 数据目录
 
 所有数据都在 `$DSH_HOME/fish-murmur/`（Windows 下是 `C:\Users\<你>\.dsh\fish-murmur\`）：
 
-- `fish-murmur.log`：加载版本、路由注册、每次生成（会话 id、风格、配比、模型路由、耗时、原始输出）、客户端上报、配置变更。
+- `fish-murmur.log`：加载版本、路由注册、每次生成（会话 id、风格、配比、模型路由、耗时、原始输出）、客户端上报、窗口可见性变化（v0.5.5）、配置变更。
 - `fish-murmur-state.json`：各会话最近一次碎碎念快照，插件重载后用来恢复，避免对话在重载窗口里退回占位文案。
 - `fish-murmur-config.json`：设置页落盘的配置文件。
 - `fish-murmur-usage.json`：Token 用量统计（总计 + `byDay` 按天 + `bySession` 分对话）。
@@ -114,7 +117,7 @@ dsh plugin --profile web add https://codeload.github.com/yolo-bot/dsh-fish-murmu
 
 | 路径 | 方法 | 说明 |
 |---|---|---|
-| `/plugins/dsh-fish-murmur/murmurs.json` | GET | 返回 `{ ok, version, now, config, active, sessions }`，`sessions[id] = { phrases, updatedAt, active }`。 |
+| `/plugins/dsh-fish-murmur/murmurs.json` | GET | 返回 `{ ok, version, now, config, active, sessions }`，`sessions[id] = { phrases, updatedAt, active }`。可带查询参数 `?cid=<窗口随机ID>&sid=<当前可见会话ID>&vis=<1\|0>` 作为可见性心跳；不带这些参数的旧客户端仍按旧行为处理。 |
 | `/plugins/dsh-fish-murmur/settings.json` | GET | 返回当前设置、可选风格、范围限制、可选模型与 Token 用量。 |
 | `/plugins/dsh-fish-murmur/settings.json` | PUT / POST | 提交设置 JSON（只接受可编辑字段），落盘并立即生效。 |
 | `/plugins/dsh-fish-murmur/report` | GET | 浏览器半边上报诊断事件，写入 `fish-murmur.log`。 |
@@ -128,6 +131,14 @@ dsh plugin --profile web add https://codeload.github.com/yolo-bot/dsh-fish-murmu
 - 分对话 `bySession[sessionId]`：`label`（该会话最近一句人类消息的摘要）、`calls`、各 token 计数、`firstAt / lastAt`
 
 设置页顶部的用量面板以卡片 + 表格展示：总计卡片（调用次数 / 输入 / 输出 / 合计）、「按天」表格、「按对话」表格（当前对话带「当前」标记）。数字只含本插件调用辅助模型的消耗。
+
+## 可见性门控（v0.5.5）
+
+碎碎念原本是「哪个对话在跑就给哪个对话生成」，后台同时跑几个对话就同时烧几份 Token，而用户通常只看得到其中一个。v0.5.5 起改成按可见性门控：
+
+- **客户端上报**：每个页面生成随机 `cid`；`poll()` 和切换会话、页面显隐时都会报 `sid`（当前 `visibilityState === "visible"` 且实际渲染可见的第一个 `[data-conversation-session]`）和 `vis`。切会话时立即补报，不等下一个 1.5 秒轮询。页面隐藏/最小化、停在设置页或没有任何可见会话区时 `sid` 为空、`vis=0`；不会用 `localStorage` 里记录的上次会话兜底。
+- **宿主调度**：维护各窗口最近一次心跳，可见会话是所有新鲜且 `vis=1` 的窗口的 `sid` 并集（多窗口各看各的互不影响）。`visibleOnly` 打开时，只有可见集合里的活跃会话才排定时器、调模型；隐藏超过 8 秒没心跳的窗口自动失效。切到后台时若已有在途请求会立即中止、不发布；上下文照常记录，切回可见后约 30ms 内补生成一批并恢复周期。
+- **兼容与开关**：从未收到过任何可见性心跳的旧客户端视为旧行为（不拦）；设置页「仅当前可见会话生成（省 token）」默认开，可随时关掉恢复「所有活跃会话都生成」，开关立即生效并持久化到配置文件的 `visibleOnly` 字段。诊断日志会记录窗口可见性变化与当前生成中的会话。
 
 ## 省 Token 设计（v0.5.4）
 

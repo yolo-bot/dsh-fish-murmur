@@ -1,5 +1,5 @@
 /**
- * dsh-fish-murmur — 浏览器半边（v0.5.4：独立接管状态栏 + 炫彩渐变文字 + 可调字号）
+ * dsh-fish-murmur — 浏览器半边（v0.5.5：上报当前可见会话，宿主只给它生成；独立接管状态栏 + 炫彩渐变文字 + 可调字号）
  *
  * 1) 轮询宿主半边提供的 `GET /plugins/dsh-fish-murmur/murmurs.json`，拿到「每个会话各自的
  *    碎碎念」表和当前活跃会话。当前会话正在运行、页面里出现宿主运行状态行
@@ -87,6 +87,21 @@ window.__ModuleLoader__.load({
         if (id) return id;
       } catch { /* ignore */ }
       return null;
+    }
+
+    /**
+     * 页面此刻真正呈现给老大的会话：页面必须可见，且会话区确实渲染在 DOM 里。
+     * 和 currentSessionId 不同，这里不用 localStorage 兜底——设置页、窗口最小化、页面隐藏都算「没人在看」。
+     */
+    function visibleSessionId() {
+      try {
+        if (document.visibilityState !== "visible") return "";
+        for (const el of document.querySelectorAll("[data-conversation-session]")) {
+          const id = el.getAttribute("data-conversation-session");
+          if (id && visible(el)) return id;
+        }
+      } catch { /* ignore */ }
+      return "";
     }
 
     // ══ 设置页：大肥鱼碎碎念 ══
@@ -276,7 +291,7 @@ window.__ModuleLoader__.load({
 
     function sameConfig(a, b) {
       if (!a || !b) return false;
-      const keys = ["enabled", "intervalMs", "batchSize", "style", "projectRatio", "stylePrompt", "reasoningEffort", "gradient", "gradientSpeed", "fontSize"];
+      const keys = ["enabled", "visibleOnly", "intervalMs", "batchSize", "style", "projectRatio", "stylePrompt", "reasoningEffort", "gradient", "gradientSpeed", "fontSize"];
       for (const key of keys) {
         if (a[key] !== b[key]) return false;
       }
@@ -385,6 +400,15 @@ window.__ModuleLoader__.load({
         ),
         h("div", { style: S.row },
           h("label", { style: S.checkLabel },
+            h("input", { type: "checkbox", checked: !!draft.visibleOnly, disabled: !draft.enabled, onChange: e => patch({ visibleOnly: e.target.checked }) }),
+            h("span", null, "仅当前可见会话生成（省 token）")
+          ),
+          h("p", { style: S.hint }, draft.visibleOnly
+            ? "开：只给界面上正在看的那个对话刷新碎碎念；后台还在跑的对话暂停调用模型（上下文照常记录，不丢消息），切回来时立刻补一批。窗口最小化、页面隐藏或停在设置页时也会暂停。"
+            : "关：所有正在干活的对话各自生成（旧行为），后台看不见的对话也会持续消耗 token。")
+        ),
+        h("div", { style: S.row },
+          h("label", { style: S.checkLabel },
             h("input", { type: "checkbox", checked: !!draft.gradient, onChange: e => patch({ gradient: e.target.checked }) }),
             h("span", null, "碎碎念文字用炫彩渐变")
           ),
@@ -407,7 +431,7 @@ window.__ModuleLoader__.load({
         h("div", { style: S.row },
           h("label", { style: S.label }, h("span", null, "生成频率"), h("span", { style: S.value }, "每 " + seconds + " 秒")),
           h("input", { type: "range", min: 3, max: 300, step: 1, value: Math.min(300, Math.max(3, seconds)), onChange: e => patch({ intervalMs: Number(e.target.value) * 1000 }), style: S.range }),
-          h("p", { style: S.hint }, "每个正在干活的对话各自计时，每隔这么久换一批新的碎碎念。")
+          h("p", { style: S.hint }, draft.visibleOnly ? "当前可见的对话每隔这么久换一批新的碎碎念；切回后台对话时不等这个间隔，立刻生成。" : "每个正在干活的对话各自计时，每隔这么久换一批新的碎碎念。")
         ),
         h("div", { style: S.row },
           h("label", { style: S.label }, h("span", null, "每次生成条数"), h("span", { style: S.value }, draft.batchSize + " 条")),
@@ -606,6 +630,12 @@ window.__ModuleLoader__.load({
       /** 已接管的宿主运行行 → { textEl, sid, sig, index, rotatedAt } */
       const rows = new Map();
       let lastReported = "";
+      /** 这个窗口的随机标识：宿主按窗口分别记可见性，多窗口各看各的会话互不覆盖 */
+      const clientId = (typeof crypto !== "undefined" && crypto && typeof crypto.randomUUID === "function")
+        ? crypto.randomUUID().slice(0, 18)
+        : "c" + Math.random().toString(36).slice(2, 12);
+      /** 最近一次报给宿主的可见会话（null = 还没报过；"" = 明确报了没人在看） */
+      let presenceKey = null;
 
       const linesFor = (id) => {
         if (!id) return [];
@@ -699,6 +729,7 @@ window.__ModuleLoader__.load({
             if (!seen.has(row) || !row.isConnected) releaseRow(row);
           }
           reportState();
+          pushPresence();
         } catch { /* ignore */ }
       };
 
@@ -731,11 +762,32 @@ window.__ModuleLoader__.load({
         reportState();
       };
 
+      const presenceUrlFor = (sid) =>
+        ENDPOINT + "?cid=" + encodeURIComponent(clientId) + "&sid=" + encodeURIComponent(sid) + "&vis=" + (sid ? "1" : "0");
+
+      /** 每次轮询都顺带报一次心跳；返回的地址已带上当前可见会话 */
+      const presenceUrl = () => {
+        const sid = visibleSessionId();
+        presenceKey = sid;
+        return presenceUrlFor(sid);
+      };
+
+      /** 切换会话或页面可见性变化时立刻补报一次，不等下一个轮询周期 */
+      const pushPresence = () => {
+        if (disposed) return;
+        const sid = visibleSessionId();
+        if (sid === presenceKey) return;
+        presenceKey = sid;
+        fetch(presenceUrlFor(sid), { cache: "no-store", credentials: "same-origin" }).catch(() => {
+          if (presenceKey === sid) presenceKey = null;
+        });
+      };
+
       const poll = async () => {
         if (disposed || fetching) return;
         fetching = true;
         try {
-          const response = await fetch(ENDPOINT, { cache: "no-store", credentials: "same-origin" });
+          const response = await fetch(presenceUrl(), { cache: "no-store", credentials: "same-origin" });
           if (response.ok) {
             const data = await response.json();
             if (data && data.ok && data.sessions && typeof data.sessions === "object") {
@@ -836,10 +888,13 @@ window.__ModuleLoader__.load({
       };
 
       let ticker = null;
+      const onVisibilityChange = () => { try { pushPresence() } catch { /* ignore */ } };
+      try { document.addEventListener("visibilitychange", onVisibilityChange); } catch { /* ignore */ }
 
       const cleanup = () => {
         disposed = true;
         report("cleanup", { sid: currentSessionId() || "" });
+        try { document.removeEventListener("visibilitychange", onVisibilityChange); } catch { /* ignore */ }
         if (timer) { clearTimeout(timer); timer = null }
         if (ticker) { clearInterval(ticker); ticker = null }
         if (observer) { try { observer.disconnect() } catch { /* ignore */ } observer = null }
@@ -903,9 +958,9 @@ window.__ModuleLoader__.load({
 
       ticker = startTakeover();
       if (typeof ctx.effect === "function") ctx.effect(() => cleanup, "fish-murmur: poll + status-row takeover");
-      report("apply", { sid: currentSessionId() || "", ver: "0.5.4" });
+      report("apply", { sid: currentSessionId() || "", ver: "0.5.5" });
       loop();
-      log("client loaded v0.5.4; standalone status-row takeover, polling", ENDPOINT);
+      log("client loaded v0.5.5; standalone status-row takeover, visible-session heartbeat, polling", ENDPOINT);
     }
 
     exports.name = name;
